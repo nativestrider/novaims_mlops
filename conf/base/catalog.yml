@@ -1,0 +1,217 @@
+# Data Catalog — Online Shoppers MLOps
+# Each dataset flows through the Kedro layers (no hardcoded paths in nodes).
+
+# ── Raw (01_raw) ──────────────────────────────────────────────
+online_shoppers_raw:
+  type: pandas.CSVDataset
+  filepath: data/01_raw/online_shoppers.csv
+
+# ── Validated (GX gate output, 02_intermediate) ───────────────
+online_shoppers_validated:
+  type: pandas.ParquetDataset
+  filepath: data/02_intermediate/online_shoppers_validated.parquet
+
+# Per-expectation GX results table -> reporting + MLflow artifact (Streamlit view).
+data_tests:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: pandas.CSVDataset
+    filepath: data/08_reporting/data_tests.csv
+
+# ── Ingested: cleansed + engineered (MIT) features, promoted to the feature
+#    store and reused for the seasonal drift windows (Primary layer) ──
+ingested_data:
+  type: pandas.ParquetDataset
+  filepath: data/03_primary/ingested_data.parquet
+
+# ── Feature store: Hopsworks. The four subject feature groups live in Hopsworks
+#    (not on disk) -- the ingestion pipeline writes them. Here we persist only a
+#    small manifest of what was written.
+feature_store_manifest:            # which feature groups + columns were written
+  type: json.JSONDataset
+  filepath: data/08_reporting/feature_store_manifest.json
+
+# ── Model input: cleaned + encoded table (05_model_input) ─────
+model_input_table:
+  type: pandas.ParquetDataset
+  filepath: data/05_model_input/model_input_table.parquet
+
+# ── Fitted OneHotEncoder (train half of the train/batch split) ─
+# Persisted here and reloaded by preprocessing_batch so a fresh batch is encoded
+# with the EXACT training category->column mapping (no training/serving skew).
+onehot_encoder:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: pickle.PickleDataset
+    filepath: data/06_models/onehot_encoder.pkl
+
+# ── Train/test split (test SEALED until final eval) ───────────
+X_train:
+  type: pandas.ParquetDataset
+  filepath: data/05_model_input/X_train.parquet
+X_test:
+  type: pandas.ParquetDataset
+  filepath: data/05_model_input/X_test.parquet
+y_train:
+  type: pickle.PickleDataset
+  filepath: data/05_model_input/y_train.pkl
+y_test:
+  type: pickle.PickleDataset
+  filepath: data/05_model_input/y_test.pkl
+
+# ── Model selection: champion name + CV scores (08_reporting) ──
+champion_config:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: json.JSONDataset
+    filepath: data/08_reporting/champion_config.json
+
+# ── Trained champion: registered as a model version (#2) ──────
+champion_model:
+  type: kedro_mlflow.io.models.MlflowModelTrackingDataset
+  flavor: mlflow.sklearn
+  save_args:
+    registered_model_name: online_shoppers_champion
+
+# ── Portable local copy of the champion (serving loads THIS) ──
+# A self-contained MLflow model dir with no absolute paths, so the image /
+# any clone can `mlflow.sklearn.load_model(<dir>)` regardless of where it was
+# trained. Versioning still lives in the registry above.
+champion_model_local:
+  type: kedro_mlflow.io.models.MlflowModelLocalFileSystemDataset
+  flavor: mlflow.sklearn
+  filepath: data/06_models/champion_model
+
+# ── Test metrics (#3) -> reporting + MLflow artifact ──────────
+champion_metrics:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: json.JSONDataset
+    filepath: data/08_reporting/champion_metrics.json
+
+# ── Model quality gate report (Week-3 QA) -> reporting + MLflow ─
+# pass/fail of the pre-registered targets; the run raises if it fails.
+quality_gate_report:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: json.JSONDataset
+    filepath: data/08_reporting/quality_gate_report.json
+
+# ── Explainability plots (#3 / governance week 7) -> reporting + MLflow artifacts ─
+shap_summary_plot:                       # global SHAP (beeswarm-style summary)
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: matplotlib.MatplotlibDataset
+    filepath: data/08_reporting/shap_summary_plot.png
+
+permutation_importance_plot:             # global, model-agnostic (F1 drop when shuffled)
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: matplotlib.MatplotlibDataset
+    filepath: data/08_reporting/permutation_importance_plot.png
+
+shap_local_plot:                         # local SHAP waterfall for one session
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: matplotlib.MatplotlibDataset
+    filepath: data/08_reporting/shap_local_plot.png
+
+# ── Trained feature schema (serving/training sync) ────────────
+feature_columns:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: json.JSONDataset
+    filepath: data/06_models/feature_columns.json
+
+# ── Batch inference path (production_full_prediction_process) ──
+# Fresh raw rows arriving for scoring (sample CSV stands in for a live batch).
+raw_batch:
+  type: pandas.CSVDataset
+  filepath: data/01_raw/online_shoppers_sample.csv
+
+# Engineered batch (MIT features added, before encoding) -- persisted for debug.
+batch_featured:
+  type: pandas.ParquetDataset
+  filepath: data/02_intermediate/batch_featured.parquet
+
+# Encoded batch features (reuses the persisted onehot_encoder -> training schema).
+batch_features:
+  type: pandas.ParquetDataset
+  filepath: data/07_model_output/batch_features.parquet
+
+# ── Batch predictions from model_predict (07_model_output) ────
+batch_predictions:
+  type: pandas.ParquetDataset
+  filepath: data/07_model_output/batch_predictions.parquet
+
+# ── Data drift (#5): seasonal reference vs current ────────────
+# Seasonal windows produced by split_data, consumed by data_drift.
+drift_reference:
+  type: pandas.ParquetDataset
+  filepath: data/02_intermediate/drift_reference.parquet
+
+drift_current:
+  type: pandas.ParquetDataset
+  filepath: data/02_intermediate/drift_current.parquet
+
+# HTML report -> reporting + MLflow artifact (full Evidently visual).
+data_drift_report:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: text.TextDataset
+    filepath: data/08_reporting/data_drift_report.html
+    fs_args:
+      open_args_save:
+        encoding: utf-8        # Evidently HTML has non-cp1252 chars (Windows)
+      open_args_load:
+        encoding: utf-8
+
+# Per-column drift CSV -> reporting + MLflow artifact (CI-gate friendly).
+drift_result:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: pandas.CSVDataset
+    filepath: data/08_reporting/drift_result.csv
+
+# ── Drift simulation (what-if) -> separate artifacts, do NOT overwrite the real ones ─
+drifted_batch:
+  type: pandas.ParquetDataset
+  filepath: data/03_primary/drifted_batch.parquet
+
+drift_sim_report:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: text.TextDataset
+    filepath: data/08_reporting/drift_sim_report.html
+    fs_args:
+      open_args_save:
+        encoding: utf-8
+      open_args_load:
+        encoding: utf-8
+
+drift_sim_result:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: pandas.CSVDataset
+    filepath: data/08_reporting/drift_sim_result.csv
+
+drift_sim_gate_report:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: json.JSONDataset
+    filepath: data/08_reporting/drift_sim_gate_report.json
+
+# ── Optuna HPO (creative extension) -> reporting + MLflow ─────
+# Full result (tuned params, baseline vs tuned score, importances) as JSON.
+optimisation_result:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: json.JSONDataset
+    filepath: data/08_reporting/optuna_optimisation_result.json
+
+# Hyperparameter-importance bar chart (report appendix figure).
+optuna_importance_plot:
+  type: kedro_mlflow.io.artifacts.MlflowArtifactDataset
+  dataset:
+    type: matplotlib.MatplotlibDataset
+    filepath: data/08_reporting/optuna_importance_plot.png

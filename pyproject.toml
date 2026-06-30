@@ -1,0 +1,129 @@
+[build-system]
+requires = [
+    "setuptools",
+]
+build-backend = "setuptools.build_meta"
+
+[project]
+requires-python = ">=3.12"
+name = "online_shoppers"
+readme = "README.md"
+dynamic = [
+    "version",
+]
+# Runtime dependencies — the single source of truth (uv-native). Pinned for
+# reproducibility ("everyone should produce the same results"). Lock: uv.lock.
+dependencies = [
+    # Core orchestration (Kedro + catalog datasets)
+    "kedro==1.3.1",
+    "kedro-datasets==9.4.0",
+    "kedro-mlflow==2.0.2",
+    # Experiment tracking, registry, explainability (#2, #3)
+    "mlflow==3.11.1",
+    "shap==0.52.0",
+    "matplotlib==3.10.0",
+    # Data quality + drift (#1, #5)
+    "great-expectations==1.16.1",
+    "evidently==0.7.21",
+    # Hyperparameter search (model_optimisation)
+    "optuna==4.8.0",
+    # Modelling + data stack
+    "scikit-learn==1.5.2",
+    "pandas==2.3.3",
+    "numpy==2.3.5",
+    "pyarrow==23.0.1",
+    # Serving (#4)
+    "fastapi==0.136.0",
+    "uvicorn==0.44.0",
+    "pydantic==2.13.3",
+    # Orchestration (Prefect) + UI (Streamlit + kedro-viz)
+    "prefect==3.7.6",
+    "kedro-viz==12.4.0",
+    "streamlit==1.58.0",
+    # Feature store (#1) — Hopsworks is the single source of truth for features.
+    # REQUIRED: a (free) Hopsworks account + conf/local/credentials.yml. The
+    # feature_store pipeline rebuilds the feature groups from the committed raw CSV.
+    # confluent-kafka: stream/online feature-group writes go via Kafka (HUDI format).
+    "hopsworks==5.0.0",
+    "confluent-kafka==2.14.2",
+    "optuna-integration[mlflow]>=4.9.0",
+]
+
+[dependency-groups]
+# Dev tooling + notebooks (installed by `uv sync`, excluded from the runtime image).
+dev = [
+    "pytest==9.1.1",
+    "pytest-cov==7.1.0",
+    "ruff==0.15.19",
+    "ipython==8.39.0",
+    "jupyterlab==4.5.6",
+    "notebook==7.5.5",
+    "seaborn==0.13.2",
+    "nbformat==5.10.4",
+]
+
+[project.scripts]
+online-shoppers-mlops = "online_shoppers.__main__:main"
+
+[project.entry-points."kedro.hooks"]
+
+[tool.setuptools.dynamic.version]
+attr = "online_shoppers.__version__"
+
+[tool.setuptools.packages.find]
+where = [
+    "src",
+]
+namespaces = false
+
+[tool.kedro]
+package_name = "online_shoppers"
+project_name = "Online Shoppers MLOps"
+kedro_init_version = "1.3.1"
+tools = "['Lint', 'Test']"
+example_pipeline = "False"
+source_dir = "src"
+
+[tool.ruff]
+line-length = 88
+show-fixes = true
+src = ["src"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = [
+    "F",   # Pyflakes
+    "W",   # pycodestyle warnings
+    "E",   # pycodestyle errors
+    "I",   # isort (import sorting)
+    "UP",  # pyupgrade
+    "PL",  # Pylint
+    "T201", # print found
+]
+ignore = ["E501"]  # line length handled by formatter
+
+[tool.ruff.lint.per-file-ignores]
+# Magic-value comparisons are idiomatic in test assertions; deferred imports inside a
+# fixture (e.g. importing the FastAPI app after setting its MODEL_URI env) are intentional.
+"tests/**" = ["PLR2004", "PLC0415"]
+# Notebooks: prints inspect, trailing ";" suppresses plots, imports follow a chdir /
+# matplotlib.use, compact one-liners and inline thresholds are all idiomatic here --
+# not defects. The src/ package keeps the full rule set.
+"notebooks/**" = ["T201", "E702", "E402", "E701", "I001", "PLR2004"]
+
+[tool.pytest.ini_options]
+addopts = """
+--cov-report term-missing \
+--cov src/online_shoppers -ra
+"""
+testpaths = ["tests"]
+
+[tool.coverage.report]
+fail_under = 0
+show_missing = true
+exclude_lines = ["pragma: no cover", "raise NotImplementedError"]
+
+[tool.kedro_telemetry]
+project_id = "0bb42f6c0e17446e9c198915d438c394"

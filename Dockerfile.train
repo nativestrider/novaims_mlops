@@ -1,0 +1,43 @@
+# Online Shoppers TRAINING image — the full Kedro/MLOps stack, to run the pipeline
+# reproducibly anywhere (CI, cloud, another machine). Contrast with serving/Dockerfile,
+# which installs only the lean inference subset.
+#
+# Multi-stage builder -> runtime: the builder has a C compiler (some deps, e.g. twofish
+# via Hopsworks, ship only an sdist and must be compiled); the runtime is a clean slim
+# image that just copies the already-built virtualenv, so no compiler ships in the result.
+
+# ── builder: compile the locked environment ──────────────────────────────────
+FROM python:3.12-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv
+
+# Deps first (better layer caching): the exact, locked environment. --frozen fails the
+# build if pyproject.toml and uv.lock disagree, so it can never drift.
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project
+
+# Then the project code, and install the project itself into the venv.
+COPY . .
+RUN uv sync --frozen
+
+# ── runtime: slim image, no build tools ──────────────────────────────────────
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
+WORKDIR /app
+
+# The built venv (identical python path -> relocatable) + the project code.
+COPY --from=builder /app /app
+
+# Secrets (conf/local/) and outputs (data/, mlruns/) are NOT baked in — mount them at
+# runtime (see README). Default command runs the core training chain.
+CMD ["kedro", "run"]

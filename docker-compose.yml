@@ -1,0 +1,50 @@
+# Full stack for the Online Shoppers project — bring up everything for serving + visualization
+# with one command:
+#
+#   docker compose up --build
+#
+# Then open:
+#   • Streamlit control panel  -> http://localhost:8501
+#   • MLflow tracking UI        -> http://localhost:5000
+#   • Prediction API (Swagger)  -> http://localhost:8000/docs
+#
+# (Stop any host services on 8000/8501/5000 first — this is the containerised alternative.)
+services:
+  # ── Prediction API (lean inference image) ──────────────────────────────────
+  serving:
+    build:
+      context: .
+      dockerfile: serving/Dockerfile
+    image: online-shoppers-serving
+    ports: ["8000:8000"]
+
+  # ── Streamlit control panel (full-stack image; pages mounted from the host) ─
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile.train
+    image: online-shoppers-train
+    command: >
+      streamlit run streamlit/00_home_page.py
+      --server.address 0.0.0.0 --server.port 8501
+      --server.headless true --browser.gatherUsageStats false
+    ports: ["8501:8501"]
+    environment:
+      SERVING_URL: http://serving:8000        # the Online-Prediction page calls the API by service name
+      MLFLOW_PUBLIC_URL: http://localhost:5000  # iframe resolves in the browser
+      KEDRO_VIZ_PUBLIC_URL: http://localhost:4141
+    volumes:
+      - ./streamlit:/app/streamlit:ro          # UI pages (excluded from the train image)
+      - ./data:/app/data                       # catalog + reporting artifacts
+      - ./mlruns:/app/mlruns                    # experiment tracking
+      - ./conf/local:/app/conf/local:ro         # Hopsworks credentials (gitignored)
+    depends_on: [serving]
+
+  # ── MLflow tracking UI (reuses the full-stack image) ───────────────────────
+  mlflow:
+    image: online-shoppers-train
+    command: mlflow ui --backend-store-uri file:/app/mlruns --host 0.0.0.0 --port 5000
+    ports: ["5000:5000"]
+    volumes:
+      - ./mlruns:/app/mlruns
+    depends_on: [streamlit]                     # ensures the train image is built once

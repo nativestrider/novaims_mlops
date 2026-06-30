@@ -1,0 +1,102 @@
+# Project parameters — Online Shoppers MLOps
+
+target_column: Revenue
+
+# ── Data quality (GX) — the data contract ────────────────────
+# Valid value sets, ranges and required columns the GX suite checks on the raw data.
+data_unit_tests:
+  required_columns:
+    - Administrative
+    - Administrative_Duration
+    - Informational
+    - Informational_Duration
+    - ProductRelated
+    - ProductRelated_Duration
+    - BounceRates
+    - ExitRates
+    - PageValues
+    - SpecialDay
+    - Month
+    - OperatingSystems
+    - Browser
+    - Region
+    - TrafficType
+    - VisitorType
+    - Weekend
+    - Revenue
+  valid_months: [Aug, Dec, Feb, Jul, June, Mar, May, Nov, Oct, Sep]
+  valid_visitor_types: [New_Visitor, Returning_Visitor, Other]
+  valid_special_days: [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]   # closed set: closeness-to-special-day code
+  buyer_ratio: {min: 0.05, max: 0.30}   # ~15.5% base rate; a wild swing = bad batch
+  ranges:
+    # Rates are GA proportions -> domain bound [0, 1]. Counts/durations are >= 0
+    # (generous/no upper bound, to flag corruption without false-positives on
+    # legitimately large future sessions). PageValues is the model's top feature,
+    # so its sanity ceiling is tightened well below the loose 10k (observed max ~362).
+    BounceRates: {min: 0.0, max: 1.0}
+    ExitRates: {min: 0.0, max: 1.0}
+    PageValues: {min: 0.0, max: 2000.0}
+    Administrative: {min: 0, max: null}
+    Administrative_Duration: {min: 0.0, max: null}
+    Informational: {min: 0, max: null}
+    Informational_Duration: {min: 0.0, max: null}
+    ProductRelated: {min: 0, max: null}
+    ProductRelated_Duration: {min: 0.0, max: null}
+
+# ── Ingestion (Hopsworks feature store) ───────────────────────
+# The whole dataset is ingested (no hold-out). reset: delete+recreate the four
+# subject feature groups each run (idempotent rebuild — no accumulating HUDI
+# commits / orphan rows).
+ingestion:
+  reset: true
+
+# ── Split (test sealed; CV on train handles validation) ───────
+split:
+  test_fraction: 0.2
+  random_state: 42
+
+# ── Model selection (cross-validated on train only) ───────────
+model_selection:
+  cv_folds: 5
+  scoring: f1               # primary metric: positive-class F1 (imbalanced; accuracy is meaningless)
+  random_state: 42
+  class_weight: balanced    # handle ~15.5% buyer imbalance, no synthetic data
+
+# ── Candidate hyperparameters (kept modest; Optuna is a stretch) ─
+candidates:
+  logistic_regression:
+    max_iter: 1000
+    C: 1.0
+  random_forest:
+    n_estimators: 200
+    max_depth: 12
+  gradient_boosting:
+    n_estimators: 200
+    max_depth: 3
+    learning_rate: 0.1
+
+# ── Optuna HPO (creative extension; optional, isolated) ───────
+# Only used by the model_optimisation pipeline. The required path ignores it
+# and uses the fixed `candidates` above, so reproducibility is unaffected.
+optuna:
+  n_trials: 30              # TPE is sample-efficient; 30 trials suffice here
+
+# ── Drift simulation (what-if test; not production monitoring) ─
+# Injects a covariate shift into the sealed test inputs so a single
+# `kedro run --pipeline=drift_simulation` proves the report changes AND the champion
+# falls below the gate. severity in [0,1]: 0 = no shift, 1 = strong.
+drift_simulation:
+  severity: 0.85
+  random_state: 42
+
+# ── Model quality gate (Week-3 QA assertion gate) ─────────────
+# Pre-registered success criteria (report §1). model_train halts if the
+# sealed-test metrics fall below these, so a degraded champion is never
+# promoted silently -- the same thresholds a CI/CT pipeline would enforce.
+quality_gate:
+  min_roc_auc: 0.90
+  min_recall_buyer: 0.70
+
+# ── MLflow ────────────────────────────────────────────────────
+mlflow:
+  registered_model_name: online_shoppers_champion
